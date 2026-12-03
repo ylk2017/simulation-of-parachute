@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Parachute Physics: Streamer Effect & Inflation Threshold</title>
+    <style>
+        :root {
+            --primary-color: #2c3e50;
+            --accent-color: #e67e22;
+            --bg-color: #f0f2f5;
+            --panel-bg: #ffffff;
+            --success-color: #27ae60;
+            --danger-color: #c0392b;
+            --info-color: #3498db;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-color);
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        header {
+            background-color: var(--primary-color);
+            color: white;
+            padding: 1rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+        }
+
+        .container {
+            display: flex;
+            flex: 1;
+            padding: 10px;
+            gap: 10px;
+            overflow: hidden;
+        }
+
+        .panel {
+            background-color: var(--panel-bg);
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.05);
+            padding: 15px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .controls { flex: 0 0 280px; overflow-y: auto; }
+        .simulation { 
+            flex: 1; 
+            position: relative; 
+            background: linear-gradient(to bottom, #87CEEB 0%, #E0F6FF 80%, #90EE90 100%);
+            border: 2px solid #bdc3c7;
+            overflow: hidden;
+        }
+        .analytics { flex: 0 0 320px; }
+
+        h3 { margin-top: 0; color: var(--primary-color); font-size: 1.1rem; border-bottom: 2px solid #eee; padding-bottom: 8px;}
+        
+        .control-group { margin-bottom: 15px; }
+        label { display: block; font-size: 0.85rem; font-weight: 600; color: #555; margin-bottom: 4px; }
+        input[type="range"] { width: 100%; cursor: pointer; }
+        .val { float: right; color: var(--accent-color); font-family: monospace; }
+
+        button {
+            width: 100%;
+            padding: 12px;
+            border: none;
+            border-radius: 6px;
+            font-weight: bold;
+            cursor: pointer;
+            margin-bottom: 8px;
+            transition: all 0.2s;
+        }
+
+        #btn-start { background-color: var(--success-color); color: white; }
+        #btn-start:hover { background-color: #219150; }
+        #btn-chute { background-color: var(--accent-color); color: white; }
+        #btn-chute:disabled { background-color: #bdc3c7; cursor: not-allowed; }
+        #btn-reset { background-color: var(--primary-color); color: white; }
+
+        /* Simulation Objects */
+        #skydiver {
+            position: absolute;
+            width: 24px;
+            height: 40px;
+            background-color: #2c3e50;
+            border-radius: 4px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 10;
+        }
+
+        #parachute {
+            position: absolute;
+            bottom: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 0;
+            height: 0;
+            background-color: var(--accent-color);
+            border-radius: 50% 50% 0 0;
+            opacity: 0.9;
+            /* No transition here, we want instant updates from physics loop */
+        }
+
+        /* Force Arrows */
+        .arrow {
+            position: absolute;
+            left: 50%;
+            width: 4px;
+            transform: translateX(-50%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        .arrow::after {
+            content: '';
+            position: absolute;
+            border-left: 6px solid transparent;
+            border-right: 6px solid transparent;
+        }
+        #arrow-drag { background: #3498db; bottom: 100%; }
+        #arrow-drag::after { bottom: 100%; border-bottom: 8px solid #3498db; }
+        #arrow-weight { background: #e74c3c; top: 100%; }
+        #arrow-weight::after { top: 100%; border-top: 8px solid #e74c3c; }
+
+        #ground {
+            position: absolute;
+            bottom: 0;
+            width: 100%;
+            height: 40px;
+            background: repeating-linear-gradient(45deg, #27ae60, #27ae60 10px, #2ecc71 10px, #2ecc71 20px);
+            border-top: 4px solid #219150;
+        }
+
+        /* Status Badge */
+        .status-badge {
+            display: inline-block;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: bold;
+            color: white;
+            text-transform: uppercase;
+        }
+        .status-stowed { background: #7f8c8d; }
+        .status-streamer { background: #f39c12; }
+        .status-inflated { background: #27ae60; }
+
+        /* Meters */
+        .meter-box {
+            background: #eee;
+            border-radius: 4px;
+            height: 20px;
+            width: 100%;
+            margin-top: 5px;
+            position: relative;
+            overflow: hidden;
+        }
+        .meter-fill { height: 100%; width: 0%; transition: width 0.1s linear; }
+        .meter-text {
+            position: absolute; width: 100%; text-align: center;
+            font-size: 11px; line-height: 20px; color: #333; font-weight: bold;
+        }
+
+        canvas { width: 100%; height: 200px; border: 1px solid #ddd; background: #fff; }
+
+        @media (max-width: 900px) {
+            .container { flex-direction: column; overflow-y: scroll; }
+            .controls, .analytics { flex: none; width: 100%; }
+            .simulation { min-height: 400px; }
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <div style="font-weight: bold; font-size: 1.2rem;">Parachute Physics: Inflation Threshold</div>
+</header>
+
+<div class="container">
+    <div class="panel controls">
+        <h3>Settings</h3>
+        
+        <div class="control-group">
+            <label>Drop Height (m) <span id="val-height" class="val">1200</span></label>
+            <input type="range" id="inp-height" min="500" max="3000" value="1200" step="100">
+        </div>
+        
+        <div class="control-group">
+            <label>Mass (kg) <span id="val-mass" class="val">80</span></label>
+            <input type="range" id="inp-mass" min="50" max="120" value="80">
+        </div>
+
+        <div class="control-group">
+            <label style="color: #c0392b;">Min. Inflation Speed (m/s) <span id="val-thresh" class="val">30</span></label>
+            <input type="range" id="inp-thresh" min="10" max="50" value="30">
+            <div style="font-size: 11px; color: #555; margin-top: 4px; background: #fff3cd; padding: 5px; border-left: 3px solid #f39c12;">
+                <strong>Physics Note:</strong> If velocity is below this, the chute acts as a "Streamer" (low drag) and you will continue to accelerate.
+            </div>
+        </div>
+
+        <hr style="border:0; border-top:1px solid #ddd; margin: 15px 0;">
+
+        <button id="btn-start">JUMP</button>
+        <button id="btn-chute" disabled>DEPLOY CHUTE</button>
+        <button id="btn-reset">RESET</button>
+    </div>
+
+    <div class="panel simulation" id="sim-container">
+        <div id="skydiver">
+            <div id="parachute"></div>
+            <div id="arrow-drag" class="arrow"><span style="position:absolute; left:10px; font-size:10px; font-weight:bold;">Drag</span></div>
+            <div id="arrow-weight" class="arrow"><span style="position:absolute; left:10px; font-size:10px; font-weight:bold;">Weight</span></div>
+        </div>
+        <div id="ground"></div>
+        
+        <div style="position: absolute; top: 10px; left: 10px; background: rgba(255,255,255,0.95); padding: 10px; border-radius: 4px; font-family: monospace; font-size: 12px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); min-width: 140px;">
+            ALTITUDE: <span id="hud-alt">0</span> m<br>
+            VELOCITY: <span id="hud-vel">0.0</span> m/s<br>
+            CHUTE: <span id="hud-state" class="status-badge status-stowed">STOWED</span>
+        </div>
+    </div>
+
+    <div class="panel analytics">
+        <h3>Telemetry</h3>
+        
+        <div style="margin-bottom: 15px;">
+            <label>Canopy Inflation %</label>
+            <div class="meter-box">
+                <div id="meter-eff" class="meter-fill" style="background: #3498db;"></div>
+                <div id="text-eff" class="meter-text">0%</div>
+            </div>
+        </div>
+
+        <div style="margin-bottom: 15px;">
+            <label>Net Acceleration (m/s²)</label>
+            <div class="meter-box">
+                <!-- Center point is 50% -->
+                <div id="meter-acc-bar" style="position: absolute; top:0; bottom:0; background: #9b59b6; width: 2px; left: 50%;"></div>
+                <div id="meter-acc-fill" style="position: absolute; top:0; bottom:0; background: rgba(155, 89, 182, 0.5); left: 50%; width: 0%;"></div>
+                <div id="text-acc" class="meter-text">0.0</div>
+            </div>
+            <div style="font-size: 10px; display: flex; justify-content: space-between; margin-top: 2px; color: #777;">
+                <span>Decelerating</span>
+                <span>Accelerating</span>
+            </div>
+        </div>
+
+        <label>Velocity vs Time</label>
+        <canvas id="graphCanvas"></canvas>
+        <div id="landing-report" style="margin-top: 10px; padding: 10px; background: #ecf0f1; border-radius: 4px; font-size: 12px; display: none;"></div>
+    </div>
+</div>
+
+<script>
+    // --- Physics Constants ---
+    const G = 9.81;
+    const RHO = 1.225; // Air density
+    
+    // Areas (m^2)
+    const AREA_BODY = 0.7;
+    const AREA_STREAMER = 3.0; // Area when chute is deployed but not inflated (squidded)
+    const AREA_FULL = 45.0;    // Full canopy
+    
+    // Drag Coefficients
+    const CD_BODY = 0.5;
+    const CD_STREAMER = 0.8;   // Flapping cloth
+    const CD_FULL = 1.75;      // Parachute
+
+    // --- State ---
+    let state = {
+        running: false,
+        finished: false,
+        t: 0,
+        y: 1200,
+        v: 0,
+        a: 0, // Acceleration
+        mass: 80,
+        
+        // Settings
+        inflationThreshold: 30, // Speed required to pop the chute
+        
+        // Chute Logic
+        chuteDeployed: false,
+        chuteDeployTime: 0,
+        isInflated: false,      // Has it "popped" yet?
+        inflationFactor: 0,     // 0 to 1 (animation/physics interpolation)
+        
+        // Real-time calculated
+        currentArea: AREA_BODY,
+        currentCd: CD_BODY,
+        dragForce: 0
+    };
+
+    // Graph Data
+    let historyT = [];
+    let historyV = [];
+
+    // --- DOM Refs ---
+    const els = {
+        hVal: document.getElementById('val-height'),
+        mVal: document.getElementById('val-mass'),
+        tVal: document.getElementById('val-thresh'),
+        hInp: document.getElementById('inp-height'),
+        mInp: document.getElementById('inp-mass'),
+        tInp: document.getElementById('inp-thresh'),
+        btnStart: document.getElementById('btn-start'),
+        btnChute: document.getElementById('btn-chute'),
+        btnReset: document.getElementById('btn-reset'),
+        skydiver: document.getElementById('skydiver'),
+        parachute: document.getElementById('parachute'),
+        arrowDrag: document.getElementById('arrow-drag'),
+        arrowWeight: document.getElementById('arrow-weight'),
+        simContainer: document.getElementById('sim-container'),
+        hudAlt: document.getElementById('hud-alt'),
+        hudVel: document.getElementById('hud-vel'),
+        hudState: document.getElementById('hud-state'),
+        meterEff: document.getElementById('meter-eff'),
+        textEff: document.getElementById('text-eff'),
+        meterAccFill: document.getElementById('meter-acc-fill'),
+        textAcc: document.getElementById('text-acc'),
+        landingReport: document.getElementById('landing-report'),
+        canvas: document.getElementById('graphCanvas')
+    };
+
+    const ctx = els.canvas.getContext('2d');
+
+    // --- Initialization ---
+    function init() {
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+        
+        els.hInp.addEventListener('input', (e) => {
+            if(!state.running) state.y = parseFloat(e.target.value);
+            els.hVal.innerText = e.target.value;
+            updateVisuals();
+        });
+        els.mInp.addEventListener('input', (e) => {
+            state.mass = parseFloat(e.target.value);
+            els.mVal.innerText = state.mass;
+        });
+        els.tInp.addEventListener('input', (e) => {
+            state.inflationThreshold = parseFloat(e.target.value);
+            els.tVal.innerText = state.inflationThreshold;
+        });
+
+        els.btnStart.addEventListener('click', startSim);
+        els.btnChute.addEventListener('click', deployChute);
+        els.btnReset.addEventListener('click', resetSim);
+
+        resetSim();
+    }
+
+    function resizeCanvas() {
+        els.canvas.width = els.canvas.parentElement.clientWidth;
+        els.canvas.height = 200;
+    }
+
+    function startSim() {
+        if(state.running) return;
+        state.running = true;
+        els.hInp.disabled = true;
+        els.mInp.disabled = true;
+        els.tInp.disabled = true;
+        els.btnStart.disabled = true;
+        els.btnChute.disabled = false;
+        els.landingReport.style.display = 'none';
+        lastTime = performance.now();
+        requestAnimationFrame(loop);
+    }
+
+    function deployChute() {
+        if(state.chuteDeployed) return;
+        state.chuteDeployed = true;
+        state.chuteDeployTime = state.t;
+        els.btnChute.disabled = true;
+    }
+
+    function resetSim() {
+        state.running = false;
+        state.finished = false;
+        state.t = 0;
+        state.v = 0;
+        state.a = 9.81;
+        state.y = parseFloat(els.hInp.value);
+        state.chuteDeployed = false;
+        state.isInflated = false;
+        state.inflationFactor = 0;
+        state.currentArea = AREA_BODY;
+        
+        historyT = [];
+        historyV = [];
+
+        els.hInp.disabled = false;
+        els.mInp.disabled = false;
+        els.tInp.disabled = false;
+        els.btnStart.disabled = false;
+        els.btnChute.disabled = true;
+        els.hudState.innerText = "STOWED";
+        els.hudState.className = "status-badge status-stowed";
+        els.landingReport.style.display = 'none';
+
+        updateVisuals();
+        drawGraph();
+    }
+
+    // --- Physics Engine ---
+    let lastTime = 0;
+
+    function loop(timestamp) {
+        if(!state.running) return;
+
+        let dt = (timestamp - lastTime) / 1000;
+        if(dt > 0.1) dt = 0.1; // Cap lag
+        lastTime = timestamp;
+
+        // Sub-stepping for accuracy
+        const steps = 10;
+        const subDt = dt / steps;
+
+        for(let i=0; i<steps; i++) {
+            updatePhysics(subDt);
+            if(state.y <= 0) break;
+        }
+
+        updateVisuals();
+        drawGraph();
+
+        if(state.y > 0) {
+            requestAnimationFrame(loop);
+        } else {
+            finishSim();
+        }
+    }
+
+    function updatePhysics(dt) {
+        // 1. Determine Target State based on Velocity and Threshold
+        let targetAreaLocal = AREA_BODY;
+        let targetCdLocal = CD_BODY;
+
+        if (state.chuteDeployed) {
+            // Logic: Is the dynamic pressure high enough to force it open?
+            // Or is it already latched open?
+            if (!state.isInflated) {
+                if (state.v >= state.inflationThreshold) {
+                    state.isInflated = true; // LATCH: Once open, stays open
+                }
+            }
+
+            if (state.isInflated) {
+                // FULL INFLATION PHASE
+                // Smooth transition to full size (mechanical opening time approx 2-3s)
+                state.inflationFactor += dt * 0.8; 
+                if(state.inflationFactor > 1) state.inflationFactor = 1;
+
+                targetAreaLocal = AREA_STREAMER + (AREA_FULL - AREA_STREAMER) * state.inflationFactor;
+                targetCdLocal = CD_STREAMER + (CD_FULL - CD_STREAMER) * state.inflationFactor;
+            } else {
+                // STREAMER PHASE (Squidding)
+                // The chute is out, but it's a thin rag.
+                // Area is small. Cd is mediocre.
+                targetAreaLocal = AREA_STREAMER;
+                targetCdLocal = CD_STREAMER;
+                state.inflationFactor = 0.05; // Just a tiny bit visible
+            }
+        }
+
+        state.currentArea = targetAreaLocal;
+        state.currentCd = targetCdLocal;
+
+        // 2. Calculate Forces
+        const Fg = state.mass * G; // Downwards
+        const Fd = 0.5 * RHO * (state.v * state.v) * state.currentCd * state.currentArea; // Upwards
+        state.dragForce = Fd;
+
+        // 3. Newton's Second Law
+        const Fnet = Fg - Fd;
+        state.a = Fnet / state.mass; // Positive = Accelerating down, Negative = Decelerating
+
+        // 4. Integrate
+        state.v += state.a * dt;
+        state.y -= state.v * dt;
+        state.t += dt;
+
+        if(state.y < 0) {
+            state.y = 0;
+            state.v = 0;
+            state.a = 0;
+        }
+    }
+
+    function finishSim() {
+        state.running = false;
+        state.finished = true;
+        els.hudState.innerText = "LANDED";
+        els.hudState.className = "status-badge status-inflated";
+        
+        const impactV = historyV[historyV.length-1];
+        let msg = "";
+        let color = "";
+        
+        if (impactV < 6) {
+            msg = "Safe Landing.";
+            color = "green";
+        } else if (impactV < 12) {
+            msg = "Hard Landing (Injury Likely).";
+            color = "orange";
+        } else {
+            msg = "CRASH (Fatal).";
+            color = "red";
+        }
+
+        els.landingReport.style.display = "block";
+        els.landingReport.innerHTML = `
+            <strong>Impact Velocity:</strong> ${impactV.toFixed(1)} m/s<br>
+            <strong style="color:${color}">${msg}</strong>
+        `;
+    }
+
+    // --- Visuals ---
+    function updateVisuals() {
+        // HUD
+        els.hudAlt.innerText = state.y.toFixed(0);
+        els.hudVel.innerText = state.v.toFixed(1);
+
+        if(state.chuteDeployed) {
+            if(state.isInflated) {
+                els.hudState.innerText = "INFLATING";
+                els.hudState.className = "status-badge status-inflated";
+                if(state.inflationFactor >= 0.9) els.hudState.innerText = "FULL CANOPY";
+            } else {
+                els.hudState.innerText = "STREAMER (LOW SPEED)";
+                els.hudState.className = "status-badge status-streamer";
+            }
+        }
+
+        // Meters
+        const effPct = Math.round(state.inflationFactor * 100);
+        els.meterEff.style.width = `${effPct}%`;
+        els.textEff.innerText = `${effPct}%`;
+
+        // Acceleration Meter (Center zero)
+        // Range: -30m/s2 to +30m/s2
+        const maxAccDisp = 30;
+        let accPct = (state.a / maxAccDisp) * 50; // 0 to 50% width
+        if (accPct > 50) accPct = 50;
+        if (accPct < -50) accPct = -50;
+
+        els.meterAccFill.style.width = `${Math.abs(accPct)}%`;
+        if (state.a > 0) {
+            // Accelerating (Right)
+            els.meterAccFill.style.left = "50%";
+            els.meterAccFill.style.background = "#e74c3c"; // Red for speeding up
+        } else {
+            // Decelerating (Left)
+            els.meterAccFill.style.left = `${50 + accPct}%`;
+            els.meterAccFill.style.background = "#27ae60"; // Green for slowing down
+        }
+        els.textAcc.innerText = `${state.a.toFixed(1)} m/s²`;
+
+
+        // Skydiver Position
+        const containerH = els.simContainer.clientHeight;
+        const maxH = parseFloat(els.hInp.value);
+        const groundOffset = 40;
+        const skyH = containerH - groundOffset - 40;
+        const pct = 1 - (state.y / maxH);
+        const topPos = pct * skyH;
+        els.skydiver.style.top = `${topPos}px`;
+
+        // Parachute Graphic
+        if (state.chuteDeployed) {
+            // Width depends on inflation factor
+            // Streamer width = 10px, Full width = 120px
+            const w = 10 + (110 * state.inflationFactor);
+            const h = w * 0.6;
+            
+            els.parachute.style.width = `${w}px`;
+            els.parachute.style.height = `${h}px`;
+            els.parachute.style.bottom = "100%";
+            
+            if (!state.isInflated) {
+                els.parachute.style.backgroundColor = "#95a5a6"; // Grey streamer
+                els.parachute.style.borderRadius = "5px 5px 0 0"; // Rectangular
+            } else {
+                els.parachute.style.backgroundColor = "#e67e22"; // Orange full
+                els.parachute.style.borderRadius = "50% 50% 0 0"; // Round
+            }
+        } else {
+            els.parachute.style.width = '0px';
+            els.parachute.style.height = '0px';
+        }
+
+        // Arrows
+        const wLen = Math.min((state.mass * G) / 20, 50);
+        els.arrowWeight.style.height = `${wLen}px`;
+        
+        const dLen = Math.min(state.dragForce / 20, 100);
+        els.arrowDrag.style.height = `${dLen}px`;
+
+        // Graph
+        if(state.running && state.t % 0.1 < 0.02) {
+            historyT.push(state.t);
+            historyV.push(state.v);
+        }
+    }
+
+    function drawGraph() {
+        const w = els.canvas.width;
+        const h = els.canvas.height;
+        ctx.clearRect(0,0,w,h);
+
+        // Grid
+        ctx.strokeStyle = "#f0f0f0";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for(let i=0; i<h; i+=40) { ctx.moveTo(0,i); ctx.lineTo(w,i); }
+        ctx.stroke();
+
+        if(historyT.length < 2) return;
+
+        const maxT = Math.max(20, historyT[historyT.length-1]);
+        const maxV = 80;
+
+        // Draw Threshold Line
+        const threshY = h - (state.inflationThreshold / maxV) * h;
+        ctx.strokeStyle = "#f39c12";
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.moveTo(0, threshY);
+        ctx.lineTo(w, threshY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#f39c12";
+        ctx.fillText("Inflation Threshold", 5, threshY - 5);
+
+        // Draw Velocity
+        ctx.beginPath();
+        ctx.strokeStyle = "#2c3e50";
+        ctx.lineWidth = 2;
+        for(let i=0; i<historyT.length; i++) {
+            const x = (historyT[i] / maxT) * w;
+            const y = h - (historyV[i] / maxV) * h;
+            if(i===0) ctx.moveTo(x,y);
+            else ctx.lineTo(x,y);
+        }
+        ctx.stroke();
+    }
+
+    init();
+</script>
+</body>
+</html>
